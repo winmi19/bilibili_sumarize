@@ -47,6 +47,8 @@ const state = {
   markdown: "",
   srt: "",
   txt: "",
+  summary: "",
+  isSummarizing: false,
   statusText: "准备就绪，点击“刷新抓取”开始。",
   messageText: "",
   settings: { ...DEFAULT_SETTINGS }
@@ -79,6 +81,7 @@ const ids = {
   copyBtn: "boc-copy-btn",
   downloadBtn: "boc-download-btn",
   sendBtn: "boc-send-btn",
+  summarizeBtn: "boc-summarize-btn",
   refreshBtn: "boc-refresh-btn",
   closeBtn: "boc-close-btn",
   settingsBtn: "boc-settings-btn"
@@ -156,6 +159,15 @@ function bindRuntimeEvents() {
       return true;
     }
 
+    if (message.type === "popup-summarize") {
+      summarizeSubtitle()
+        .then(() => sendResponse({ ok: true, payload: getPopupPayload() }))
+        .catch((error) =>
+          sendResponse({ ok: false, error: getErrorMessage(error), payload: getPopupPayload() })
+        );
+      return true;
+    }
+
     return false;
   });
 }
@@ -185,8 +197,9 @@ function buildUiHtml() {
 
       <div class="boc-actions">
         <button id="${ids.refreshBtn}" type="button">刷新抓取</button>
-        <button id="${ids.copyBtn}" type="button">复制完整 Markdown</button>
+        <button id="${ids.copyBtn}" type="button">复制 Markdown</button>
         <button id="${ids.downloadBtn}" type="button">下载字幕</button>
+        <button id="${ids.summarizeBtn}" type="button">AI 总结</button>
         <button id="${ids.sendBtn}" type="button">发送到 Obsidian</button>
       </div>
       <p id="${ids.message}" class="boc-message"></p>
@@ -202,6 +215,7 @@ function bindUiEvents() {
   const copyBtn = byId(ids.copyBtn);
   const downloadBtn = byId(ids.downloadBtn);
   const sendBtn = byId(ids.sendBtn);
+  const summarizeBtn = byId(ids.summarizeBtn);
   const settingsBtn = byId(ids.settingsBtn);
 
   closeBtn.addEventListener("click", () => panel.classList.remove("open"));
@@ -209,6 +223,7 @@ function bindUiEvents() {
   select.addEventListener("change", onSubtitleChange);
   copyBtn.addEventListener("click", copyMarkdown);
   downloadBtn.addEventListener("click", downloadSubtitle);
+  summarizeBtn.addEventListener("click", summarizeSubtitle);
   sendBtn.addEventListener("click", sendToObsidian);
   settingsBtn.addEventListener("click", requestOpenOptions);
 }
@@ -248,6 +263,8 @@ function resetClipState() {
   state.markdown = "";
   state.srt = "";
   state.txt = "";
+  state.summary = "";
+  state.isSummarizing = false;
 
   renderMeta();
   renderSubtitleSelect();
@@ -750,6 +767,93 @@ async function sendToObsidian() {
   }
 }
 
+async function summarizeSubtitle() {
+  if (state.isSummarizing) {
+    setMessage("正在生成总结中，请等待...");
+    return;
+  }
+
+  const body = state.subtitleBody || [];
+  if (body.length === 0) {
+    setMessage("没有字幕内容，请先刷新抓取。");
+    return;
+  }
+
+  const settings = await getSettings();
+  if (!settings.aiEnabled) {
+    setMessage("AI 总结功能未启用，请在设置中开启。");
+    return;
+  }
+
+  if (!settings.aiApiKey) {
+    setMessage("请先在设置中填写 AI API Key。");
+    requestOpenOptions();
+    return;
+  }
+
+  state.isSummarizing = true;
+  byId(ids.summarizeBtn).disabled = true;
+  byId(ids.summarizeBtn).textContent = "总结生成中...";
+  setMessage("");
+
+  try {
+    let subtitleText = body.map((item) => String(item?.content || "").trim()).filter(Boolean).join("\n");
+    const originalLen = subtitleText.length;
+
+    // 超长字幕截断，避免超时和 token 超限
+    const MAX_CHARS = 15000;
+    if (subtitleText.length > MAX_CHARS) {
+      const half = Math.floor(MAX_CHARS / 2);
+      subtitleText = subtitleText.slice(0, half) + "\n\n[...中间省略...]\n\n" + subtitleText.slice(-half);
+    }
+
+    // 启动计时器，按阶段给出提示
+    const startTime = Date.now();
+    const timerId = window.setInterval(() => {
+      const elapsed = Math.floor((Date.now() - startTime) / 1000);
+      let hint = "";
+      if (elapsed >= 30) {
+        hint = "，超长字幕请再等一下...";
+      } else if (elapsed >= 15) {
+        hint = "，仍在处理中...";
+      } else if (elapsed >= 5) {
+        hint = "，字幕较长请耐心等待";
+      }
+      byId(ids.status).textContent = `正在调用 AI 生成总结...（已等待 ${elapsed} 秒${hint}）`;
+    }, 1000);
+
+    const resp = await sendRuntimeMessage({
+      type: "summarize-subtitle",
+      subtitleText: subtitleText,
+      promptTemplate: settings.aiPrompt || "",
+      provider: settings.aiProvider || "openai",
+      apiKey: settings.aiApiKey || "",
+      model: settings.aiModel || "gpt-4o-mini",
+      baseUrl: settings.aiBaseUrl || "",
+      maxTokens: Number(settings.aiMaxTokens) || 4096,
+      temperature: Number(settings.aiTemperature) || 0.7
+    });
+
+    window.clearInterval(timerId);
+
+    if (!resp?.ok) {
+      setMessage(`AI 总结失败：${resp?.error || "未知错误"}`);
+      return;
+    }
+
+    const elapsed = Math.floor((Date.now() - startTime) / 1000);
+    state.summary = resp.summary || "";
+    state.markdown = buildMarkdown(state, body, settings);
+    setStatus(`AI 总结完成！（耗时 ${elapsed} 秒，字幕 ${originalLen} 字符）`);
+  } catch (error) {
+    setMessage(`AI 总结失败：${getErrorMessage(error)}`);
+  } finally {
+    state.isSummarizing = false;
+    byId(ids.summarizeBtn).disabled = false;
+    byId(ids.summarizeBtn).textContent = "AI 总结";
+  }
+}
+
 async function writeNoteByLocalApi(baseUrl, apiKey, filepath, content) {
   const resp = await sendRuntimeMessage({
     type: "write-obsidian-note",
@@ -767,6 +871,7 @@ function setBusyState(disabled) {
   byId(ids.copyBtn).disabled = disabled;
   byId(ids.downloadBtn).disabled = disabled;
   byId(ids.sendBtn).disabled = disabled;
+  byId(ids.summarizeBtn).disabled = disabled || state.isSummarizing;
   byId(ids.refreshBtn).disabled = disabled;
   byId(ids.settingsBtn).disabled = disabled;
   byId(ids.subtitleSelect).disabled = disabled || state.subtitles.length === 0;
@@ -1628,6 +1733,11 @@ function buildMarkdown(meta, body, settings) {
 
   if (intro) {
     lines.push("## 简介", "", intro, "");
+  }
+
+  const summaryText = String(meta.summary || "").trim();
+  if (summaryText) {
+    lines.push("## AI 总结", "", summaryText, "");
   }
 
   if (chapterLines.length > 0) {

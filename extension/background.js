@@ -16,11 +16,19 @@ const DEFAULT_SYNC_SETTINGS = {
     "subtitle_lang",
     "created",
     "tags"
-  ]
+  ],
+  aiEnabled: true,
+  aiProvider: "openai",
+  aiModel: "gpt-4o-mini",
+  aiBaseUrl: "",
+  aiPrompt: "你是一个专业的视频内容总结助手。请根据提供的字幕文本，生成一份结构化的视频总结。\n\n注意：字幕可能包含自动语音识别错误，尤其是技术术语、人名、专业词汇等，请根据上下文进行合理修正。\n\n## 输出格式\n\n## 总结\n[对视频核心内容的全面概述]\n\n## 关键要点\n- [要点1]\n- [要点2]\n- [更多要点...]\n\n## 结论\n[简要结论或作者的核心观点]",
+  aiMaxTokens: 4096,
+  aiTemperature: 0.7
 };
 
 const DEFAULT_LOCAL_SETTINGS = {
-  obsidianApiKey: ""
+  obsidianApiKey: "",
+  aiApiKey: ""
 };
 
 chrome.runtime.onInstalled.addListener(async () => {
@@ -192,6 +200,33 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     return true;
   }
 
+  if (message.type === "summarize-subtitle") {
+    const subtitleText = typeof message.subtitleText === "string" ? message.subtitleText : "";
+    const promptTemplate = typeof message.promptTemplate === "string" ? message.promptTemplate : "";
+    const provider = typeof message.provider === "string" ? message.provider : "openai";
+    const apiKey = typeof message.apiKey === "string" ? message.apiKey : "";
+    const model = typeof message.model === "string" ? message.model : "gpt-4o-mini";
+    const baseUrl = typeof message.baseUrl === "string" ? message.baseUrl : "";
+    const maxTokens = Number(message.maxTokens) || 4096;
+    const temperature = Number(message.temperature) || 0.7;
+
+    if (!subtitleText) {
+      sendResponse({ ok: false, error: "缺少字幕文本" });
+      return false;
+    }
+    if (!apiKey) {
+      sendResponse({ ok: false, error: "请在设置中填写 AI API Key" });
+      return false;
+    }
+
+    const fullPrompt = `${promptTemplate}\n\n字幕内容：\n${subtitleText}`;
+
+    callAiApi(provider, apiKey, model, baseUrl, fullPrompt, maxTokens, temperature)
+      .then((summary) => sendResponse({ ok: true, summary }))
+      .catch((error) => sendResponse({ ok: false, error: error.message }));
+    return true;
+  }
+
   return false;
 });
 
@@ -201,7 +236,8 @@ async function initializeSettingsStorage() {
 
   await chrome.storage.sync.set({ ...DEFAULT_SYNC_SETTINGS, ...syncCurrent });
   await chrome.storage.local.set({
-    obsidianApiKey: normalizeApiKey(localCurrent.obsidianApiKey)
+    obsidianApiKey: normalizeApiKey(localCurrent.obsidianApiKey),
+    aiApiKey: normalizeApiKey(localCurrent.aiApiKey)
   });
 
   const legacySyncApiKey = normalizeApiKey(syncCurrent.obsidianApiKey);
@@ -226,15 +262,12 @@ async function getMergedSettings() {
   let apiKey = normalizeApiKey(localSettings.obsidianApiKey);
   const legacySyncApiKey = normalizeApiKey(syncSettings.obsidianApiKey);
 
-  if (!apiKey && legacySyncApiKey) {
-    apiKey = legacySyncApiKey;
-    await chrome.storage.local.set({ obsidianApiKey: apiKey });
-    await chrome.storage.sync.remove("obsidianApiKey");
-  }
+  const aiApiKey = normalizeApiKey(localSettings.aiApiKey);
 
   return {
     ...merged,
-    obsidianApiKey: apiKey
+    obsidianApiKey: apiKey,
+    aiApiKey: aiApiKey
   };
 }
 
@@ -242,12 +275,14 @@ async function saveSettings(settings) {
   const payload = settings && typeof settings === "object" ? settings : {};
   const syncPayload = { ...payload };
   delete syncPayload.obsidianApiKey;
+  delete syncPayload.aiApiKey;
   syncPayload.downloadFormat = normalizeDownloadFormat(syncPayload.downloadFormat);
 
   await Promise.all([
     chrome.storage.sync.set(syncPayload),
     chrome.storage.local.set({
-      obsidianApiKey: normalizeApiKey(payload.obsidianApiKey)
+      obsidianApiKey: normalizeApiKey(payload.obsidianApiKey),
+      aiApiKey: normalizeApiKey(payload.aiApiKey)
     })
   ]);
 }
@@ -273,4 +308,116 @@ function formatConnectionError(error) {
     return "无法连接 Local REST API。请检查地址、HTTP/HTTPS 模式和证书信任。";
   }
   return message;
+}
+
+// ── AI summarization ──────────────────────────────────────────────
+
+const AI_PROVIDER_DEFAULTS = {
+  openai: "https://api.openai.com/v1",
+  anthropic: "https://api.anthropic.com",
+  gemini: "https://generativelanguage.googleapis.com/v1beta"
+};
+
+async function callAiApi(provider, apiKey, model, baseUrl, prompt, maxTokens, temperature) {
+  switch (provider) {
+    case "anthropic":
+      return summarizeWithAnthropic(apiKey, model, baseUrl, prompt, maxTokens, temperature);
+    case "gemini":
+      return summarizeWithGemini(apiKey, model, baseUrl, prompt, maxTokens, temperature);
+    case "openai":
+    default:
+      return summarizeWithOpenAI(apiKey, model, baseUrl, prompt, maxTokens, temperature);
+  }
+}
+
+async function summarizeWithOpenAI(apiKey, model, baseUrl, prompt, maxTokens, temperature) {
+  const endpoint = `${(baseUrl || AI_PROVIDER_DEFAULTS.openai).replace(/\/+$/g, "")}/chat/completions`;
+
+  const response = await fetch(endpoint, {
+    method: "POST",
+    headers: {
+      "Authorization": `Bearer ${apiKey}`,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({
+      model: model,
+      messages: [{ role: "user", content: prompt }],
+      max_tokens: maxTokens,
+      temperature: temperature
+    })
+  });
+
+  if (!response.ok) {
+    const text = await response.text().catch(() => "");
+    throw new Error(`AI API 请求失败 (${response.status}): ${text.slice(0, 200)}`);
+  }
+
+  const data = await response.json();
+  const content = data?.choices?.[0]?.message?.content;
+  if (!content) {
+    throw new Error("AI API 返回了空内容");
+  }
+  return content;
+}
+
+async function summarizeWithAnthropic(apiKey, model, baseUrl, prompt, maxTokens, temperature) {
+  const endpoint = `${(baseUrl || AI_PROVIDER_DEFAULTS.anthropic).replace(/\/+$/g, "")}/messages`;
+
+  const response = await fetch(endpoint, {
+    method: "POST",
+    headers: {
+      "x-api-key": apiKey,
+      "anthropic-version": "2023-06-01",
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({
+      model: model,
+      max_tokens: maxTokens,
+      temperature: temperature,
+      messages: [{ role: "user", content: prompt }]
+    })
+  });
+
+  if (!response.ok) {
+    const text = await response.text().catch(() => "");
+    throw new Error(`Anthropic API 请求失败 (${response.status}): ${text.slice(0, 200)}`);
+  }
+
+  const data = await response.json();
+  const content = data?.content?.[0]?.text;
+  if (!content) {
+    throw new Error("Anthropic API 返回了空内容");
+  }
+  return content;
+}
+
+async function summarizeWithGemini(apiKey, model, baseUrl, prompt, maxTokens, temperature) {
+  const base = (baseUrl || AI_PROVIDER_DEFAULTS.gemini).replace(/\/+$/g, "");
+  const endpoint = `${base}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+  const response = await fetch(endpoint, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({
+      contents: [{ parts: [{ text: prompt }] }],
+      generationConfig: {
+        maxOutputTokens: maxTokens,
+        temperature: temperature
+      }
+    })
+  });
+
+  if (!response.ok) {
+    const text = await response.text().catch(() => "");
+    throw new Error(`Gemini API 请求失败 (${response.status}): ${text.slice(0, 200)}`);
+  }
+
+  const data = await response.json();
+  const content = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+  if (!content) {
+    throw new Error("Gemini API 返回了空内容");
+  }
+  return content;
 }

@@ -97,6 +97,44 @@
         </div>
       </section>
 
+      <section class="field-group">
+        <h2>AI 总结（实验性）</h2>
+        <p class="hint">配置 AI 模型对字幕内容进行自动总结。API Key 仅保存在本地浏览器中。</p>
+
+        <label class="checkbox">
+          <input id="aiEnabled" type="checkbox" />
+          启用 AI 总结功能
+        </label>
+
+        <label for="aiProvider">AI 服务商</label>
+        <select id="aiProvider">
+          <option value="openai">OpenAI 兼容 API</option>
+          <option value="anthropic">Anthropic</option>
+          <option value="gemini">Google Gemini</option>
+        </select>
+
+        <label for="aiApiKey">API Key</label>
+        <input id="aiApiKey" type="password" placeholder="填入你的 API Key" />
+        <p class="hint inline-hint">仅保存在本地浏览器，不会同步到其他设备。</p>
+
+        <label for="aiBaseUrl">API 地址（可选）</label>
+        <input id="aiBaseUrl" type="text" placeholder="留空使用默认地址；自定义兼容 API 请填完整地址" />
+        <p class="hint inline-hint">OpenAI 默认：https://api.openai.com/v1，Anthropic 默认：https://api.anthropic.com，Gemini 默认：https://generativelanguage.googleapis.com/v1beta</p>
+
+        <label for="aiModel">模型名称</label>
+        <input id="aiModel" type="text" placeholder="例如：gpt-4o-mini" />
+
+        <label for="aiMaxTokens">最大输出 Token 数</label>
+        <input id="aiMaxTokens" type="text" placeholder="4096" />
+
+        <label for="aiTemperature">Temperature</label>
+        <input id="aiTemperature" type="text" placeholder="0.7" />
+
+        <label for="aiPrompt">Prompt 模板</label>
+        <textarea id="aiPrompt" rows="8" style="width:100%;border:1px solid #d1d5db;border-radius:8px;padding:8px;font-size:13px;resize:vertical;font-family:inherit;" placeholder="自定义总结 Prompt..."></textarea>
+        <p class="hint inline-hint">Prompt 中使用「字幕内容」作为占位文本标记。</p>
+      </section>
+
       <div class="action-row">
         <button id="saveBtn" type="button">保存设置</button>
         <button id="testConnectionBtn" class="secondary-btn" type="button">测试连接</button>

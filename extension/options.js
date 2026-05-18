@@ -30,6 +30,14 @@ const elements = {
   includeTimestampInBody: document.getElementById("includeTimestampInBody"),
   enableDebugLogs: document.getElementById("enableDebugLogs"),
   frontmatterFields: document.querySelectorAll('input[name="frontmatterField"]'),
+  aiEnabled: document.getElementById("aiEnabled"),
+  aiProvider: document.getElementById("aiProvider"),
+  aiApiKey: document.getElementById("aiApiKey"),
+  aiModel: document.getElementById("aiModel"),
+  aiBaseUrl: document.getElementById("aiBaseUrl"),
+  aiPrompt: document.getElementById("aiPrompt"),
+  aiMaxTokens: document.getElementById("aiMaxTokens"),
+  aiTemperature: document.getElementById("aiTemperature"),
   saveBtn: document.getElementById("saveBtn"),
   testConnectionBtn: document.getElementById("testConnectionBtn"),
   status: document.getElementById("status")
@@ -41,7 +49,7 @@ function init() {
   loadSettings();
   elements.saveBtn.addEventListener("click", saveSettings);
   elements.testConnectionBtn.addEventListener("click", testConnection);
-  [elements.noteFolder, elements.obsidianApiBaseUrl, elements.obsidianApiKey, elements.tags].forEach((input) => {
+  [elements.noteFolder, elements.obsidianApiBaseUrl, elements.obsidianApiKey, elements.tags, elements.aiApiKey, elements.aiBaseUrl, elements.aiModel, elements.aiMaxTokens, elements.aiTemperature].forEach((input) => {
     input?.addEventListener("input", () => input.classList.remove("input-error"));
   });
 }
@@ -56,6 +64,15 @@ async function loadSettings() {
   elements.includeDateInFilename.checked = settings.includeDateInFilename !== false;
   elements.includeTimestampInBody.checked = Boolean(settings.includeTimestampInBody);
   elements.enableDebugLogs.checked = Boolean(settings.enableDebugLogs);
+  elements.aiEnabled.checked = settings.aiEnabled !== false;
+  elements.aiProvider.value = settings.aiProvider || "openai";
+  elements.aiApiKey.value = settings.aiApiKey || "";
+  elements.aiModel.value = settings.aiModel || "gpt-4o-mini";
+  elements.aiBaseUrl.value = settings.aiBaseUrl || "";
+  elements.aiPrompt.value = settings.aiPrompt || "";
+  elements.aiMaxTokens.value = String(settings.aiMaxTokens || 4096);
+  elements.aiTemperature.value = String(settings.aiTemperature ?? 0.7);
+
   const selectedFields = new Set(settings.frontmatterFields || DEFAULT_SETTINGS.frontmatterFields);
   elements.frontmatterFields.forEach((checkbox) => {
     checkbox.checked = selectedFields.has(checkbox.value);
@@ -126,7 +143,15 @@ function collectFormPayload() {
     includeDateInFilename: elements.includeDateInFilename.checked,
     includeTimestampInBody: elements.includeTimestampInBody.checked,
     enableDebugLogs: elements.enableDebugLogs.checked,
-    frontmatterFields: selectedFields
+    frontmatterFields: selectedFields,
+    aiEnabled: elements.aiEnabled.checked,
+    aiProvider: elements.aiProvider.value.trim() || "openai",
+    aiApiKey: normalizeApiKey(elements.aiApiKey.value),
+    aiModel: elements.aiModel.value.trim() || "gpt-4o-mini",
+    aiBaseUrl: elements.aiBaseUrl.value.trim(),
+    aiPrompt: elements.aiPrompt.value.trim(),
+    aiMaxTokens: parseInt(elements.aiMaxTokens.value, 10) || 4096,
+    aiTemperature: parseFloat(elements.aiTemperature.value) ?? 0.7
   };
 }
 

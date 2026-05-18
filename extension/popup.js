@@ -10,6 +10,7 @@ const el = {
   refreshBtn: document.getElementById("refreshBtn"),
   copyBtn: document.getElementById("copyBtn"),
   downloadBtn: document.getElementById("downloadBtn"),
+  summarizeBtn: document.getElementById("summarizeBtn"),
   sendBtn: document.getElementById("sendBtn"),
   settingsBtn: document.getElementById("settingsBtn")
 };
@@ -94,6 +95,16 @@ function bindEvents() {
     });
     if (!resp?.ok) {
       setMessage(`切换失败：${resp?.error || "未知错误"}`);
+    }
+    render(resp?.payload || latestPayload);
+  });
+
+  el.summarizeBtn.addEventListener("click", async () => {
+    setStatus("正在生成 AI 总结...");
+    setMessage("");
+    const resp = await sendToContent({ type: "popup-summarize" });
+    if (!resp?.ok) {
+      setMessage(`总结失败：${resp?.error || "未知错误"}`);
     }
     render(resp?.payload || latestPayload);
   });

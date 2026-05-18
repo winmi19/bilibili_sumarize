@@ -144,6 +144,18 @@ body {
   cursor: pointer;
 }
 
+.summarize {
+  border: 1px solid #4ade80;
+  background: linear-gradient(180deg, #22c55e 0%, #16a34a 100%);
+  border-radius: 9px;
+  padding: 8px 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: #fff;
+  cursor: pointer;
+  margin-top: 4px;
+}
+
 .send {
   border: 1px solid #a88fff;
   background: linear-gradient(180deg, #9c82ff 0%, #8f75ef 100%);
